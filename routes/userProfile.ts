@@ -21,6 +21,72 @@ function favicon () {
   return utils.extractFilename(config.get('application.favicon'))
 }
 
+function safeUnescape (str: string): string {
+  let result = ''
+  let escaped = false
+  for (let i = 0; i < str.length; i++) {
+    const char = str[i]
+    if (escaped) {
+      if (char === 'n') result += '\n'
+      else if (char === 't') result += '\t'
+      else if (char === 'r') result += '\r'
+      else if (char === 'b') result += '\b'
+      else if (char === 'f') result += '\f'
+      else result += char
+      escaped = false
+    } else if (char === '\\') {
+      escaped = true
+    } else {
+      result += char
+    }
+  }
+  return result
+}
+
+function safeEval (code: string): { safe: boolean, value?: string } {
+  if (/^\d+(\.\d+)?$/.test(code)) {
+    return { safe: true, value: String(Number(code)) }
+  }
+
+  if (/^(true|false|null)$/.test(code)) {
+    return { safe: true, value: code === 'null' ? '' : code }
+  }
+
+  if (code.length >= 2) {
+    const first = code[0]
+    const last = code[code.length - 1]
+    if ((first === "'" && last === "'") || (first === '"' && last === '"') || (first === '`' && last === '`')) {
+      const quote = first
+      const inner = code.substring(1, code.length - 1)
+
+      if (quote === '`' && inner.includes('${')) {
+        return { safe: false }
+      }
+
+      let escaped = false
+      for (let i = 0; i < inner.length; i++) {
+        const char = inner[i]
+        if (escaped) {
+          escaped = false
+        } else if (char === '\\') {
+          escaped = true
+        } else if (char === quote) {
+          return { safe: false }
+        }
+      }
+
+      if (escaped) {
+        return { safe: false }
+      }
+
+      const decoded = safeUnescape(inner)
+      return { safe: true, value: decoded }
+    }
+  }
+
+  return { safe: false }
+}
+
 export function getUserProfile () {
   return async (req: Request, res: Response, next: NextFunction) => {
     let template: string
@@ -58,7 +124,12 @@ export function getUserProfile () {
         if (!code) {
           throw new Error('Username is null')
         }
-        username = eval(code) // eslint-disable-line no-eval
+        const evalResult = safeEval(code)
+        if (evalResult.safe && evalResult.value !== undefined) {
+          username = evalResult.value
+        } else {
+          username = '\\' + username
+        }
       } catch (err) {
         username = '\\' + username
       }
